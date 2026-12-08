@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         カフェるん キャストの今週の出勤
 // @namespace    https://shop.caferun.jp/cast-week
-// @version      1.0.1
+// @version      1.0.2
 // @description  キャストページに、その子の今日から7日分の出勤予定（出勤日・時間）を表示します
 // @match        https://shop.caferun.jp/shop/*/cast/*
 // @run-at       document-idle
@@ -20,7 +20,7 @@
   const SHOP_ID = pm[1];
   const CAST_ID = pm[2];
   const ORIGIN = location.origin;
-  const VERSION = '1.0.1';
+  const VERSION = '1.0.2';
   const DAYS = 7;
   const CACHE_MIN = 5;
   const NET_PARALLEL = 2;
@@ -179,8 +179,8 @@
     return { found: true, siteMd: `${+m[1]}/${+m[2]}`, working: !!mine, time, sched, links };
   }
 
-  // ---------- 取得＋キャッシュ ----------
-  const cacheKey = (iso) => `kt3castweek:${SHOP_ID}:${iso}`;
+  // ---------- 取得＋キャッシュ（出勤の有無と時間はキャストごとに違うのでキーに CAST_ID を含める） ----------
+  const cacheKey = (iso) => `kt3castweek:${SHOP_ID}:${CAST_ID}:${iso}`;
   function cacheGet(iso) {
     try {
       const o = JSON.parse(sessionStorage.getItem(cacheKey(iso)) || 'null');
