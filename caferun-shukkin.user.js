@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         カフェるん 出勤まとめ（隣人部。×みくすろいど）＋推し＋ランキング
 // @namespace    https://shop.caferun.jp/
-// @version      1.3.2
-// @description  カフェるんで隣人部。とみくすろいどの出勤を1画面に表示（日別／1週間）、★推しの出勤日とGoogleカレンダー追加、来店日を選ぶと誰に何回会えるか、沖縄のカワいいね！ランキング
+// @version      1.4.0
+// @description  カフェるんで隣人部。・みくすろいど・でりしゃすぽしゃけ・しゅりんぷりんの出勤を1画面に表示（日別／1週間・表示する店を選べる）、★推しの出勤日とGoogleカレンダー追加、来店日を選ぶと誰に何回会えるか、沖縄のカワいいね！ランキング
 // @match        https://shop.caferun.jp/*
 // @run-at       document-idle
 // @grant        none
@@ -21,6 +21,8 @@
   const SHOPS = [
     { id: 12205, name: '隣人部。', color: '#ff5c8a' },
     { id: 11026, name: 'みくすろいど', color: '#39c5bb' },
+    { id: 10822, name: 'でりしゃすぽしゃけ', color: '#f0932b' },
+    { id: 12964, name: 'しゅりんぷりん', color: '#4a7cf0' },
   ];
   const DAYS_AHEAD = 7;        // 今日から何日分のタブを出すか
   const LATE_NIGHT_HOUR = 6;   // この時刻(日本時間)より前は「前日」タブも出す
@@ -32,7 +34,7 @@
   const RANK_AREAS = ['/shop_search/area_7/mid_area_36/'];
   const RANK_CACHE_HOURS = 24; // これより古い集計には「古いかも」と表示
   const RANK_PARALLEL = 1;     // ランキング集計は1店ずつ（ほかの表示を優先するため）
-  const OTHER_SHOP_COLOR = '#8e7cc3'; // 上の2店以外の推しの色
+  const OTHER_SHOP_COLOR = '#8e7cc3'; // 上の店以外の推しの色
   const NET_PARALLEL = 2;      // カフェるんへの同時アクセス数（混雑で弾かれないよう控えめ）
   const NET_GAP_MS = 300;      // アクセスの最小間隔(ミリ秒)
   // =========================================
@@ -687,7 +689,7 @@
 
   /* 日別 */
   .shops { display: grid; gap: 14px; grid-template-columns: 1fr; }
-  @media (min-width: 760px) { .shops { grid-template-columns: repeat(${Math.min(SHOPS.length, 2)}, 1fr); } }
+  @media (min-width: 760px) { .shops { grid-template-columns: repeat(var(--n, 2), 1fr); } }
   .shop { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--bg); }
   .sh { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); border-left: 6px solid var(--c); }
   .sh .nm { font-weight: 800; font-size: 15px; }
@@ -717,9 +719,15 @@
 
   /* 1週間 */
   .wk { border: 1px solid var(--line); border-radius: 14px; }
-  .wr { display: grid; grid-template-columns: 48px repeat(${SHOPS.length}, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+  .wr { display: grid; grid-template-columns: 48px repeat(var(--n, 2), minmax(0, 1fr)); border-top: 1px solid var(--line); }
   .wr > div { padding: 7px 6px; border-left: 1px solid var(--line); min-width: 0; }
   .wr > div:first-child { border-left: none; }
+  /* 3店以上表示するときはiPhoneの幅に収まるよう詰める */
+  .wk.many .wr { grid-template-columns: 44px repeat(var(--n, 2), minmax(0, 1fr)); }
+  .wk.many .wr > div { padding: 6px 3px; }
+  .wk.many .wr > div:first-child { padding: 6px 0; }
+  .wk.many .wr.hd > div { font-size: 11px; padding: 8px 3px 6px; overflow-wrap: anywhere; }
+  .wk.many .chip { font-size: 11px; padding: 2px 5px; }
   .wr.hd { position: sticky; top: -12px; z-index: 1; background: var(--bg); border-top: none; border-radius: 14px 14px 0 0; }
   .wr.hd > div { font-weight: 800; font-size: 13px; padding: 9px 6px 7px; box-shadow: inset 0 -3px 0 var(--c, transparent); }
   .wr.today { background: var(--card); }
@@ -802,7 +810,8 @@
   .vday.sun { color: #e5484d; } .vday.sat { color: #3e7bfa; }
   .vday.on { background: var(--fg); border-color: var(--fg); color: var(--bg); }
   .vday.on small { color: var(--bg); opacity: .75; }
-  .vshop.on { background: var(--c); border-color: var(--c); color: #fff; }
+  .vshop.on, .sshop.on { background: var(--c); border-color: var(--c); color: #fff; }
+  .spick { margin: 0 0 10px; }
   .vsum { margin: 14px 0 10px; font-size: 13px; color: var(--sub); }
   .vsum b { font-size: 20px; color: var(--fg); }
   .vm { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
@@ -942,6 +951,15 @@
       renderVisit(false);
       return;
     }
+    const sshop = t.closest && t.closest('.sshop');
+    if (sshop) {
+      const id = +sshop.dataset.sid;
+      if (!shownShops.has(id)) shownShops.add(id);
+      else if (shownShops.size > 1) shownShops.delete(id); // 0店にはしない
+      saveShown();
+      refresh(false);
+      return;
+    }
     const vshop = t.closest && t.closest('.vshop');
     if (vshop) {
       const id = +vshop.dataset.sid;
@@ -1027,12 +1045,32 @@
     if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
+  // ---------- 表示する店（日別・1週間で共通。選択はこのiPhoneのSafariに保存） ----------
+  const SHOWN_KEY = 'kt3shukkin:shown';
+  let shownShops = new Set(SHOPS.map((s) => s.id));
+  try {
+    const v = JSON.parse(localStorage.getItem(SHOWN_KEY) || 'null');
+    if (v && Array.isArray(v.ids)) {
+      // 保存したあとに SHOPS に足した店は表示にしておく
+      const known = new Set(Array.isArray(v.known) ? v.known : []);
+      const s = new Set(SHOPS.map((x) => x.id).filter((id) => v.ids.includes(id) || !known.has(id)));
+      if (s.size) shownShops = s;
+    }
+  } catch (_) { /* noop */ }
+  function saveShown() {
+    try { localStorage.setItem(SHOWN_KEY, JSON.stringify({ ids: [...shownShops], known: SHOPS.map((s) => s.id) })); } catch (_) { /* noop */ }
+  }
+  const viewShops = () => SHOPS.filter((s) => shownShops.has(s.id));
+  const shopPicker = () => `<div class="flt spick">${SHOPS.map((s) => `
+    <button type="button" class="fchip sshop ${shownShops.has(s.id) ? 'on' : ''}" data-sid="${s.id}" style="--c:${esc(s.color)}">${esc(s.name)}</button>`).join('')}</div>`;
+
   // ---------- 日別モード ----------
   function render(day, force) {
     const my = ++token;
-    bodyEl.innerHTML = `
+    const shops = viewShops();
+    bodyEl.innerHTML = `${shopPicker()}
       <p class="sum">${esc(day.label)}${day.rel ? `（${esc(day.rel)}）` : ''}　合計 <b class="total">…</b> 人　<small>☆で推し登録</small></p>
-      <div class="shops">${SHOPS.map((s, i) => `
+      <div class="shops" style="--n:${Math.min(shops.length, 2)}">${shops.map((s, i) => `
         <section class="shop" style="--c:${esc(s.color)}" data-i="${i}">
           <div class="sh"><span class="nm">${esc(s.name)}</span><span class="ct"></span><span class="sp"></span>
             <a href="${esc(castlistUrl(s, day))}">お店ページ ›</a></div>
@@ -1042,7 +1080,7 @@
     let total = 0;
     let done = 0;
     let anyCount = false;
-    SHOPS.forEach((shop, i) => {
+    shops.forEach((shop, i) => {
       const sec = bodyEl.querySelector(`.shop[data-i="${i}"]`);
       loadShopDay(shop, day, force)
         .then((r) => {
@@ -1057,7 +1095,7 @@
         })
         .finally(() => {
           if (my !== token) return;
-          if (++done === SHOPS.length) bodyEl.querySelector('.total').textContent = anyCount ? total : '-';
+          if (++done === shops.length) bodyEl.querySelector('.total').textContent = anyCount ? total : '-';
         });
     });
   }
@@ -1119,18 +1157,19 @@
   function renderWeek(force) {
     const my = ++token;
     const wdays = days.filter((d) => d.offset >= 0);
-    bodyEl.innerHTML = `
+    const shops = viewShops();
+    bodyEl.innerHTML = `${shopPicker()}
       <p class="sum">${esc(wdays[0].label)}〜${esc(wdays[wdays.length - 1].label)}<br>名前タップでその人の出勤日を強調（★＝推し）</p>
-      <div class="wk">
-        <div class="wr hd"><div></div>${SHOPS.map((s) => `<div style="--c:${esc(s.color)}">${esc(s.name)}</div>`).join('')}</div>
+      <div class="wk ${shops.length > 2 ? 'many' : ''}" style="--n:${shops.length}">
+        <div class="wr hd"><div></div>${shops.map((s) => `<div style="--c:${esc(s.color)}">${esc(s.name)}</div>`).join('')}</div>
         ${wdays.map((d, di) => `
           <div class="wr ${d.offset === 0 ? 'today' : ''}">
             <div class="wd ${d.wd === 0 ? 'sun' : d.wd === 6 ? 'sat' : ''}">${esc(d.md)}<small>${WD[d.wd]}</small>${d.rel ? `<small>${esc(d.rel)}</small>` : ''}</div>
-            ${SHOPS.map((s, si) => `<div class="wc" style="--c:${esc(s.color)}" data-k="${di}-${si}"><span class="ld"></span></div>`).join('')}
+            ${shops.map((s, si) => `<div class="wc" style="--c:${esc(s.color)}" data-k="${di}-${si}"><span class="ld"></span></div>`).join('')}
           </div>`).join('')}
       </div>`;
     const tasks = [];
-    wdays.forEach((d, di) => SHOPS.forEach((s, si) => tasks.push(async () => {
+    wdays.forEach((d, di) => shops.forEach((s, si) => tasks.push(async () => {
       if (my !== token) return;
       let r;
       try { r = await loadShopDay(s, d, force); } catch (e) { r = { error: e }; }
@@ -1224,11 +1263,15 @@
     const v = JSON.parse(localStorage.getItem('kt3shukkin:visit') || 'null');
     if (v) {
       visitSel = new Set(v.days || []);
-      if (Array.isArray(v.shops)) visitShops = new Set(v.shops.filter((id) => SHOPS.some((s) => s.id === id)));
+      if (Array.isArray(v.shops)) {
+        // 保存したあとに増えた店は選択済みにする（known のない古い保存は元の2店だけを知っている扱い）
+        const known = new Set(Array.isArray(v.known) ? v.known : [12205, 11026]);
+        visitShops = new Set(SHOPS.map((s) => s.id).filter((id) => v.shops.includes(id) || !known.has(id)));
+      }
     }
   } catch (_) { /* noop */ }
   function saveVisit() {
-    try { localStorage.setItem('kt3shukkin:visit', JSON.stringify({ days: [...visitSel], shops: [...visitShops] })); } catch (_) { /* noop */ }
+    try { localStorage.setItem('kt3shukkin:visit', JSON.stringify({ days: [...visitSel], shops: [...visitShops], known: SHOPS.map((s) => s.id) })); } catch (_) { /* noop */ }
   }
 
   function renderVisit(force) {
